@@ -3,6 +3,12 @@ import assert from "node:assert/strict";
 import { buildTeamStats } from "../src/teamStats.js";
 import { getGames, getGameStats, getHomeGame } from "../src/controllers/gamesController.js";
 const counts = obj => Object.entries(obj).map(([type, count]) => ({type, count:String(count)}));
+test("player technicals count as team fouls while bench and coach technicals do not", () => {
+  const stats = buildTeamStats({}, counts({PF:2, TECH_PLAYER:1, TECH_BENCH:4, TECH_COACH:3,
+    OPP_PF:1, OPP_TECH_PLAYER:2, OPP_TECH_BENCH:3, OPP_TECH_COACH:4}));
+  assert.equal(stats.afeka.fouls, 3);
+  assert.equal(stats.opponent.fouls, 3);
+});
 test("team totals retain zeros, final points, and per-category opponent coverage", () => {
   const stats = buildTeamStats({team_score:60,opponent_score:55}, counts({TWO_MADE:2,TWO_MISS:1,REB_OFF:2,REB_DEF:3,AST:1,OPP_TWO_MADE:3,OPP_THREE_MADE:1,OPP_TWO_MISS:2,OPP_PF:1}));
   assert.equal(stats.afeka.points,60); assert.equal(stats.afeka.rebounds,5); assert.equal(stats.afeka.blocks,0);

@@ -28,15 +28,17 @@ test('opponent rebounds and drawn fouls sync with the correct player references 
   let status = 200, body;
   await createEvents({
     database: { connect: async () => connection },
-    body: ['OPP_REB_O', 'OPP_REB_D', 'PF_DRAWN'].map((type, index) => ({
+    body: ['OPP_REB_O', 'OPP_REB_D', 'PF_DRAWN', 'TECH_PLAYER', 'TECH_BENCH', 'TECH_COACH', 'OPP_TECH_PLAYER', 'OPP_TECH_BENCH', 'OPP_TECH_COACH'].map((type, index) => ({
       type, gameId: 1, gameRemoteId: 'game', period: 1, clockSecRemaining: 500,
-      ...(type === 'PF_DRAWN' ? {playerId: 2, playerRemoteId: 'player-2'} : {}),
+      ...(['PF_DRAWN', 'TECH_PLAYER'].includes(type) ? {playerId: 2, playerRemoteId: 'player-2'} : {}),
       createdAt: index + 1, syncKey: `rebound-${index}`,
     })),
   }, { status(value) { status = value; return this; }, json(value) { body = value; } });
   assert.equal(status, 200);
-  assert.equal(body.length, 3);
-  assert.deepEqual(inserted.map(row => row.type), ['OPP_REB_O', 'OPP_REB_D', 'PF_DRAWN']);
+  assert.equal(body.length, 9);
+  assert.deepEqual(inserted.map(row => row.type), ['OPP_REB_O', 'OPP_REB_D', 'PF_DRAWN', 'TECH_PLAYER', 'TECH_BENCH', 'TECH_COACH', 'OPP_TECH_PLAYER', 'OPP_TECH_BENCH', 'OPP_TECH_COACH']);
+  assert.equal(inserted[3].player_remote_id, "player-2");
+  assert.ok(inserted.slice(4).every(row => row.player_remote_id === null));
   assert.ok(inserted.slice(0, 2).every(row => row.player_id === null && row.player_remote_id === null));
   assert.equal(inserted[2].player_id, 2);
   assert.equal(inserted[2].player_remote_id, 'player-2');

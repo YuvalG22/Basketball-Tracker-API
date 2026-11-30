@@ -23,6 +23,8 @@ const types = new Set([
   "BLK",
   "PF",
   "PF_DRAWN",
+  "TECH_PLAYER", "TECH_BENCH", "TECH_COACH",
+  "OPP_TECH_PLAYER", "OPP_TECH_BENCH", "OPP_TECH_COACH",
   "SUB_IN",
   "SUB_OUT",
   "OPP_TWO_MADE",
@@ -67,7 +69,7 @@ async function saveEvent(db, req) {
     (e.assistedByPlayerId != null && !e.assistedByPlayerRemoteId)
   )
     throw new HttpError(400, "Unresolved player reference");
-  if (e.type === "PF_DRAWN" && !e.playerRemoteId)
+  if ((e.type === "PF_DRAWN" || e.type === "TECH_PLAYER") && !e.playerRemoteId)
     throw new HttpError(400, "Foul drawn requires a player");
   const result = await createRecord(
     db,

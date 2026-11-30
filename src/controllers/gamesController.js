@@ -127,7 +127,7 @@ export const getGameStats = async (req, res) => {
     COALESCE(SUM(CASE WHEN e.type = 'STL' THEN 1 ELSE 0 END), 0) AS steals,
     COALESCE(SUM(CASE WHEN e.type = 'BLK' THEN 1 ELSE 0 END), 0) AS blocks,
     COALESCE(SUM(CASE WHEN e.type = 'TOV' THEN 1 ELSE 0 END), 0) AS turnovers,
-    COALESCE(SUM(CASE WHEN e.type = 'PF' THEN 1 ELSE 0 END), 0) AS fouls,
+    COALESCE(SUM(CASE WHEN e.type IN ('PF','TECH_PLAYER') THEN 1 ELSE 0 END), 0) AS fouls,
     COALESCE(SUM(CASE WHEN e.type = 'PF_DRAWN' THEN 1 ELSE 0 END), 0) AS fouls_drawn,
 
     COALESCE(SUM(CASE WHEN e.type = 'TWO_MADE' THEN 1 ELSE 0 END), 0) AS two_made,
@@ -196,6 +196,8 @@ export const getGameStats = async (req, res) => {
       'OPP_FT_MADE',
       'PF',
       'OPP_PF',
+      'TECH_PLAYER', 'TECH_BENCH', 'TECH_COACH',
+      'OPP_TECH_PLAYER', 'OPP_TECH_BENCH', 'OPP_TECH_COACH',
       'PF_DRAWN',
       'PERIOD_END',
       'PERIOD_START'
