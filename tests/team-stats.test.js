@@ -68,3 +68,9 @@ test("turnovers and steals are counted for each team independently", () => {
   assert.equal(stats.opponent.turnovers, 4);
   assert.equal(stats.opponent.steals, 5);
 });
+
+test("opponent assists count separately from our assists", () => {
+  const stats = buildTeamStats({}, [{ type: "AST", count: "2" }, { type: "OPP_AST", count: "3" }]);
+  assert.equal(stats.afeka.assists, 2);
+  assert.equal(stats.opponent.assists, 3);
+});

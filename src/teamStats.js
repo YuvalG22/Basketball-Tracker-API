@@ -21,7 +21,7 @@ export function buildTeamStats(game, rows) {
       rebounds: opponent ? opponentRebounds || null : n("REB_OFF") + n("REB_DEF"),
       offensive_rebounds: opponent ? (opponentRebounds ? n("OPP_REB_O") : null) : n("REB_OFF"),
       defensive_rebounds: opponent ? (opponentRebounds ? n("OPP_REB_D") : null) : n("REB_DEF"),
-      assists: opponent ? null : n("AST"), steals: opponent ? n("OPP_STL") || null : n("STL"), blocks: opponent ? n("OPP_BLK") || null : n("BLK"),
+      assists: opponent ? n("OPP_AST") || null : n("AST"), steals: opponent ? n("OPP_STL") || null : n("STL"), blocks: opponent ? n("OPP_BLK") || null : n("BLK"),
       turnovers: opponent ? n("OPP_TOV") || null : n("TOV"), fouls: opponent ? (n("OPP_PF") + n("OPP_TECH_PLAYER")) || null : n("PF") + n("TECH_PLAYER"),
       fouls_drawn: opponent ? null : n("PF_DRAWN"),
     };

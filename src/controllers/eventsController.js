@@ -23,6 +23,7 @@ const types = new Set([
   "BLK",
   "OPP_BLK",
   "OPP_TOV", "OPP_STL",
+  "OPP_AST",
   "PF",
   "PF_DRAWN",
   "TECH_PLAYER", "TECH_BENCH", "TECH_COACH",
