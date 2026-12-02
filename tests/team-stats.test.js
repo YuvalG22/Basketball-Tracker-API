@@ -54,3 +54,17 @@ test("game endpoints expose existence of non-deleted events and aggregate all ev
   for(const sql of gameQueries) assert.match(sql,/EXISTS.*availability.is_deleted/s);
   assert.match(queries.find(sql=>sql.includes("GROUP BY type")),/NOT is_deleted/);
 });
+
+test("opponent blocks are reported without adding blocks to our players", () => {
+  const stats = buildTeamStats({}, counts({ BLK: 2, OPP_BLK: 3 }));
+  assert.equal(stats.afeka.blocks, 2);
+  assert.equal(stats.opponent.blocks, 3);
+});
+
+test("turnovers and steals are counted for each team independently", () => {
+  const stats = buildTeamStats({}, counts({ TOV: 2, STL: 3, OPP_TOV: 4, OPP_STL: 5 }));
+  assert.equal(stats.afeka.turnovers, 2);
+  assert.equal(stats.afeka.steals, 3);
+  assert.equal(stats.opponent.turnovers, 4);
+  assert.equal(stats.opponent.steals, 5);
+});

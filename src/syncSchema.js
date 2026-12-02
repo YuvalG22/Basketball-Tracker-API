@@ -18,6 +18,7 @@ export async function migrateSyncSchema(db, {lock = true} = {}) {
       END LOOP;
     END $$;
     ALTER TABLE events ADD COLUMN IF NOT EXISTS action_group_id text;
+    ALTER TABLE events ADD COLUMN IF NOT EXISTS turnover_cause text;
     ALTER TABLE events ADD COLUMN IF NOT EXISTS game_version bigint;
     ALTER TABLE players ADD COLUMN IF NOT EXISTS season_memberships jsonb;
     UPDATE players p SET season_memberships =

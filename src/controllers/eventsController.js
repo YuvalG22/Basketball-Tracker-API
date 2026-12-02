@@ -21,6 +21,8 @@ const types = new Set([
   "STL",
   "TOV",
   "BLK",
+  "OPP_BLK",
+  "OPP_TOV", "OPP_STL",
   "PF",
   "PF_DRAWN",
   "TECH_PLAYER", "TECH_BENCH", "TECH_COACH",
@@ -59,6 +61,9 @@ async function saveEvent(db, req) {
     !Number.isSafeInteger(e.createdAt)
   )
     throw new HttpError(400, "Invalid event");
+  if (e.turnoverCause != null && (!["TOV", "OPP_TOV"].includes(e.type) ||
+      !["STEAL", "OUT_OF_BOUNDS", "OTHER"].includes(e.turnoverCause)))
+    throw new HttpError(400, "Invalid turnover cause");
   const replay = e.syncKey
     ? (await db.query("SELECT 1 FROM events WHERE sync_key=$1", [e.syncKey]))
         .rows.length
@@ -92,6 +97,7 @@ async function saveEvent(db, req) {
       shot_y: e.shotY ?? null,
       shot_distance: e.shotDistance ?? null,
       action_group_id: e.actionGroupId ?? null,
+      turnover_cause: e.turnoverCause ?? null,
     },
     e.syncKey ?? req.get("Idempotency-Key"),
     e.clientRevision ?? 0,

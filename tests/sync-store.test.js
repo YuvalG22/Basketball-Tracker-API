@@ -28,15 +28,20 @@ test('opponent rebounds and drawn fouls sync with the correct player references 
   let status = 200, body;
   await createEvents({
     database: { connect: async () => connection },
-    body: ['OPP_REB_O', 'OPP_REB_D', 'PF_DRAWN', 'TECH_PLAYER', 'TECH_BENCH', 'TECH_COACH', 'OPP_TECH_PLAYER', 'OPP_TECH_BENCH', 'OPP_TECH_COACH'].map((type, index) => ({
+    body: ['OPP_REB_O', 'OPP_REB_D', 'PF_DRAWN', 'TECH_PLAYER', 'TECH_BENCH', 'TECH_COACH', 'OPP_TECH_PLAYER', 'OPP_TECH_BENCH', 'OPP_TECH_COACH', 'OPP_BLK', 'OPP_TOV', 'OPP_STL'].map((type, index) => ({
       type, gameId: 1, gameRemoteId: 'game', period: 1, clockSecRemaining: 500,
+      turnoverCause: type === "OPP_TOV" ? "STEAL" : null,
+      actionGroupId: ["OPP_TOV", "OPP_STL"].includes(type) ? "turnover" : null,
       ...(['PF_DRAWN', 'TECH_PLAYER'].includes(type) ? {playerId: 2, playerRemoteId: 'player-2'} : {}),
       createdAt: index + 1, syncKey: `rebound-${index}`,
     })),
   }, { status(value) { status = value; return this; }, json(value) { body = value; } });
   assert.equal(status, 200);
-  assert.equal(body.length, 9);
-  assert.deepEqual(inserted.map(row => row.type), ['OPP_REB_O', 'OPP_REB_D', 'PF_DRAWN', 'TECH_PLAYER', 'TECH_BENCH', 'TECH_COACH', 'OPP_TECH_PLAYER', 'OPP_TECH_BENCH', 'OPP_TECH_COACH']);
+  assert.equal(body.length, 12);
+  assert.deepEqual(inserted.map(row => row.type), ['OPP_REB_O', 'OPP_REB_D', 'PF_DRAWN', 'TECH_PLAYER', 'TECH_BENCH', 'TECH_COACH', 'OPP_TECH_PLAYER', 'OPP_TECH_BENCH', 'OPP_TECH_COACH', 'OPP_BLK', 'OPP_TOV', 'OPP_STL']);
+  assert.equal(inserted[10].turnover_cause, "STEAL");
+  assert.equal(inserted[10].action_group_id, "turnover");
+  assert.equal(inserted[11].action_group_id, "turnover");
   assert.equal(inserted[3].player_remote_id, "player-2");
   assert.ok(inserted.slice(4).every(row => row.player_remote_id === null));
   assert.ok(inserted.slice(0, 2).every(row => row.player_id === null && row.player_remote_id === null));
@@ -152,5 +157,20 @@ test('player season filter applies to totals, shots and periods while metadata r
     const stats=calls.filter(({sql})=>!sql.includes('FROM players'));
     assert.equal(stats.length,3);
     for(const {sql,args} of stats){assert.match(sql,/\(\$2::text IS NULL OR g.season = \$2\)/);assert.deepEqual(args,['p',season??null]);}
+  }
+});
+
+
+test("invalid turnover causes are rejected without inserting an event", async () => {
+  for (const [type, turnoverCause] of [["TOV", "INVALID"], ["STL", "STEAL"]]) {
+    let status = 200;
+    const connection = { query: async sql => {
+      assert.ok(!sql.startsWith("INSERT INTO events"));
+      return { rows: [] };
+    }, release() {} };
+    await createEvents({ database: { connect: async () => connection }, body: [{
+      type, turnoverCause, gameId: 1, gameRemoteId: "game", period: 1, clockSecRemaining: 300, createdAt: 1
+    }] }, { status(value) { status = value; return this; }, json() {} });
+    assert.equal(status, 400);
   }
 });
