@@ -139,7 +139,7 @@ test('player details attach only recorded quarter stats to their matching game',
     return {rows:[]};
   }};
   let body;await getPlayerStats({params:{playerId:'player'},database},{json(value){body=value;},status(){return this;}});
-  assert.deepEqual(body.games[0].periods,[period]);assert.deepEqual(body.games[1].periods,[]);
+  assert.deepEqual(body.games[0].periods,[{...period,pir:3}]);assert.deepEqual(body.games[1].periods,[]);
   const sql=queries.find(sql=>sql.includes('GROUP BY e.game_remote_id, e.period'));
   assert.match(sql,/g.status = 'FINISHED'/);assert.match(sql,/NOT e.is_deleted/);
   assert.match(sql,/player_remote_id = \$1 AND NOT is_deleted/);

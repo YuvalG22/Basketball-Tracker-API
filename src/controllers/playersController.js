@@ -1,4 +1,5 @@
 import pool from "../db.js";
+import { shotsRejectedSql, withPir } from "../pir.js";
 import {endpoint,createRecord,updateRecord,HttpError,validateRevision} from "../syncStore.js";
 function playerValues(p){
  validateRevision(p);
@@ -64,6 +65,7 @@ export const getPlayerStats = async (req, res) => {
       `
       SELECT
         g.id AS game_id,
+        ${shotsRejectedSql()},
         g.opponent_name,
         g.round_number,
         g.game_date_epoch,
@@ -149,7 +151,7 @@ export const getPlayerStats = async (req, res) => {
       [playerId, season],
     );
 
-    const games = gamesResult.rows;
+    const games = gamesResult.rows.map(row => withPir(row));
 
     const totals = games.reduce(
       (acc, game) => {
@@ -161,6 +163,8 @@ export const getPlayerStats = async (req, res) => {
         acc.blocks += Number(game.blocks);
         acc.turnovers += Number(game.turnovers);
         acc.foulsDrawn += Number(game.fouls_drawn ?? 0);
+        acc.shotsRejected += Number(game.shots_rejected ?? 0);
+        acc.pir += game.pir;
         return acc;
       },
       {
@@ -172,10 +176,13 @@ export const getPlayerStats = async (req, res) => {
         blocks: 0,
         turnovers: 0,
         foulsDrawn: 0,
+        shotsRejected: 0,
+        pir: 0,
       },
     );
 
     const averages = {
+      pir: totals.gamesPlayed ? +(totals.pir / totals.gamesPlayed).toFixed(1) : 0,
       fdpg: totals.gamesPlayed ? +(totals.foulsDrawn / totals.gamesPlayed).toFixed(1) : 0,
       ppg: totals.gamesPlayed
         ? +(totals.points / totals.gamesPlayed).toFixed(1)
@@ -208,6 +215,7 @@ export const getPlayerStats = async (req, res) => {
 
     const periodsResult = await (req.database || pool).query(`
       SELECT e.game_remote_id, e.period,
+        ${shotsRejectedSql("e.player_remote_id = $1")},
         COALESCE(SUM(CASE WHEN e.player_remote_id = $1 THEN
           CASE e.type WHEN 'TWO_MADE' THEN 2 WHEN 'THREE_MADE' THEN 3 WHEN 'FT_MADE' THEN 1 ELSE 0 END
           ELSE 0 END), 0) AS points,
@@ -243,7 +251,7 @@ export const getPlayerStats = async (req, res) => {
     for (const period of periodsResult.rows) {
       const id = String(period.game_remote_id);
       if (!periodsByGame.has(id)) periodsByGame.set(id, []);
-      periodsByGame.get(id).push(period);
+      periodsByGame.get(id).push(withPir(period));
     }
 
     const gamesWithShots = games.map((game) => ({

@@ -151,6 +151,47 @@ test('PostgreSQL: retries, lost responses, revisions, tombstones, joins and snap
 });
 
 
+test('PostgreSQL: PIR attributes blocked misses across games and quarters and respects undo', async () => {
+  const p = (await call(createPlayer, player())).body.remoteId;
+  const ids = [];
+  const group = randomUUID();
+  let firstBlock;
+  for (let index=0; index<2; index++) {
+    const id = (await call(createGame, {...game(),status:'FINISHED'})).body.remoteId;
+    ids.push(id);
+    await call(createRoster,{gameId:1,playerId:1,gameRemoteId:id,playerRemoteId:p});
+    const events = [
+      {...event(id,p),type:'TWO_MISS',actionGroupId:group},
+      {...event(id,null),playerId:null,type:'OPP_BLK',actionGroupId:group},
+      {...event(id,null),playerId:null,type:'OPP_BLK',actionGroupId:group},
+      {...event(id,p),type:'THREE_MADE',period:2},
+      {...event(id,p),type:'PF_DRAWN',period:2},
+      {...event(id,p),type:'TECH_PLAYER',period:2},
+      {...event(id,null),playerId:null,type:'TECH_BENCH',period:2},
+    ];
+    const saved=await call(createEvents,events);
+    assert.equal(saved.status,200);
+    if (index===0) firstBlock=events.filter(e=>e.type==='OPP_BLK').map(e=>({syncKey:e.syncKey,gameRemoteId:id}));
+    const detail=await call(getGameStats,{}, {gameId:id});
+    assert.equal(detail.status,200);
+    assert.equal(detail.body.players[0].shots_rejected,1);
+    assert.equal(detail.body.players[0].pir,1); // -2 in Q1, +3 in Q2.
+  }
+  const profile=(await call(getPlayerStats,{}, {playerId:p},{season:'26/27'})).body;
+  assert.deepEqual(profile.games[0].periods.map(row=>row.pir),[-2,3]);
+  assert.equal(profile.totals.pir,2);
+  assert.equal(profile.averages.pir,1);
+  const season=(await call(getSeasonStats,{}, {},{season:'26/27'})).body.find(row=>row.player_id===p);
+  assert.equal(season.pir,2);
+  assert.equal(season.shots_rejected,2);
+  assert.equal(season.gp,2);
+  assert.equal((await call(deleteEvents,firstBlock)).status,200);
+  const undone=(await call(getGameStats,{}, {gameId:ids[0]})).body.players[0];
+  assert.equal(undone.shots_rejected,0);
+  assert.equal(undone.pir,2); // The missed shot remains, the rejection deduction disappears.
+  for (const id of ids) await call(deleteGame,{}, {remoteId:id});
+});
+
 test('historical Web REST reads exclude unfinished games while Android sync retains them', async () => {
   const { createApp } = await import('../src/app.js');
   const p = (await call(createPlayer, player())).body.remoteId;

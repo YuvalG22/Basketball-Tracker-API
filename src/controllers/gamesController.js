@@ -1,5 +1,6 @@
 import { buildTeamStats } from "../teamStats.js";
 import pool from "../db.js";
+import { shotsRejectedSql, withPir } from "../pir.js";
 import {endpoint,createRecord,updateRecord,preserveRecordedScore,HttpError,validateRevision} from "../syncStore.js";
 function values(g){
  validateRevision(g);
@@ -106,6 +107,7 @@ export const getGameStats = async (req, res) => {
     p.id AS player_id,
     p.name AS player_name,
     p.number AS player_number,
+    ${shotsRejectedSql()},
 
     COALESCE(SUM(
       CASE
@@ -241,7 +243,7 @@ export const getGameStats = async (req, res) => {
       shots: shotsResult.rows,
       teamStats: buildTeamStats(gameResult.rows[0], totals.rows),
       game: gameResult.rows[0],
-      players: playersResult.rows,
+      players: playersResult.rows.map(row => withPir(row)),
       events: eventsResult.rows,
       lineupEvents: lineupEventsResult.rows,
     });
