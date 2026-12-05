@@ -268,7 +268,7 @@ test('PostgreSQL: live heartbeat, public snapshot, correction and final transiti
 });
 
 
-test('PostgreSQL: heartbeats preserve game time until a score or clock control changes', async () => {
+test('PostgreSQL: heartbeats preserve game time until a shot or clock control changes', async () => {
   const id = (await call(createGame, game())).body.remoteId;
   const beat = (remaining, extra={}) => call(heartbeat,{period:1,remaining,running:true,clientRevision:0,...extra},{gameId:id});
   const clock = async () => (await call(getGameStats,{}, {gameId:id})).body.game.clock_sec_remaining;
@@ -287,4 +287,19 @@ test('PostgreSQL: heartbeats preserve game time until a score or clock control c
   assert.equal(await clock(),480);
   await beat(475,{running:true});
   assert.equal(await clock(),475);
+  const playerId = (await call(createPlayer,player())).body.remoteId;
+  let remaining = 470;
+  for (const type of ['TWO_MADE','TWO_MISS','THREE_MADE','THREE_MISS','FT_MADE','FT_MISS',
+    'OPP_TWO_MADE','OPP_TWO_MISS','OPP_THREE_MADE','OPP_THREE_MISS','OPP_FT_MADE','OPP_FT_MISS']) {
+    const recorded = await call(createEvent,{...event(id,playerId),type,clockSecRemaining:remaining});
+    assert.equal(recorded.status,200,type);
+    await beat(remaining);
+    assert.equal(await clock(),remaining,`${type} refreshes the clock`);
+    await beat(remaining-1);
+    assert.equal(await clock(),remaining,'health-only heartbeats keep the confirmed clock');
+    remaining -= 5;
+  }
+  await call(createEvent,{...event(id,playerId),type:'REB_DEF',clockSecRemaining:remaining});
+  await beat(remaining);
+  assert.equal(await clock(),remaining+5,'non-shot events do not advance the clock');
 });

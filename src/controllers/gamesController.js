@@ -291,8 +291,13 @@ export const heartbeat = endpoint(async (db, req) => {
       OR live_clock->>'opponentScore' IS DISTINCT FROM opponent_score::text
       OR live_clock->>'period' IS DISTINCT FROM ($2::jsonb)->>'period'
       OR live_clock->>'running' IS DISTINCT FROM ($2::jsonb)->>'running'
-    THEN $2::jsonb || jsonb_build_object('teamScore',team_score,'opponentScore',opponent_score)
+      OR live_clock->>'shots' IS DISTINCT FROM shot_state.signature
+    THEN $2::jsonb || jsonb_build_object('teamScore',team_score,'opponentScore',opponent_score,'shots',shot_state.signature)
     ELSE live_clock END, last_recorder_contact_at=$3
+    FROM (SELECT md5(COALESCE(string_agg(id::text, ',' ORDER BY id), '')) AS signature
+      FROM events WHERE game_remote_id=$1 AND NOT is_deleted
+        AND type IN ('TWO_MADE','TWO_MISS','THREE_MADE','THREE_MISS','FT_MADE','FT_MISS',
+          'OPP_TWO_MADE','OPP_TWO_MISS','OPP_THREE_MADE','OPP_THREE_MISS','OPP_FT_MADE','OPP_FT_MISS')) shot_state
     WHERE id=$1 AND NOT is_deleted AND status='LIVE' AND client_revision=$4 RETURNING id`,
     [req.params.gameId, JSON.stringify({period, remaining, running, at: now}), now, clientRevision, publishClock]);
   return { accepted: result.rows.length > 0, serverNow: now };
