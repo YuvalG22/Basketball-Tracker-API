@@ -1,7 +1,8 @@
+import { snapshot, publicLiveGame } from "../liveSnapshot.js";
 import { buildTeamStats } from "../teamStats.js";
 import pool from "../db.js";
 import { shotsRejectedSql, withPir } from "../pir.js";
-import {endpoint,createRecord,updateRecord,preserveRecordedScore,HttpError,validateRevision} from "../syncStore.js";
+import {endpoint,createRecord,updateRecord,preserveRecordedScore,HttpError,validateRevision,getDataRevision} from "../syncStore.js";
 function values(g){
  validateRevision(g);
  if(typeof g.opponentName!=="string"||!g.opponentName.trim()||!["SCHEDULED","LIVE","FINISHED"].includes(g.status??"FINISHED")||!Number.isInteger(g.currentPeriod??1)||(g.currentPeriod??1)<1||!Number.isInteger(g.clockSecRemaining??600)||(g.clockSecRemaining??600)<0)throw new HttpError(400,"Invalid game");
@@ -67,7 +68,7 @@ export const deleteGame=endpoint(async(db,req)=>{
  return {success:true};
 });
 
-export const getGameStats = async (req, res) => {
+const readGameStats = async (req, res) => {
   try {
     const { gameId } = req.params;
 
@@ -87,12 +88,13 @@ export const getGameStats = async (req, res) => {
     g.opponent_score,
     g.quarter_length_sec,
     g.quarters_count,
-    g.status,
+    g.status, g.current_period, g.clock_sec_remaining, g.is_clock_running,
+    g.live_clock, g.last_recorder_contact_at, g.server_version,
     EXISTS (SELECT 1 FROM events availability WHERE availability.game_remote_id = g.id AND NOT availability.is_deleted) AS has_events
   FROM games g
   WHERE g.id = $1
     AND g.is_deleted = false
-    AND g.status = 'FINISHED'
+    AND g.status IN ('LIVE', 'FINISHED')
   `,
       [gameId],
     );
@@ -125,6 +127,8 @@ export const getGameStats = async (req, res) => {
         ELSE 0
       END
     ), 0) AS rebounds,
+    COALESCE(SUM(CASE WHEN e.type = 'REB_DEF' THEN 1 ELSE 0 END), 0) AS defensive_rebounds,
+    COALESCE(SUM(CASE WHEN e.type = 'REB_OFF' THEN 1 ELSE 0 END), 0) AS offensive_rebounds,
     COALESCE(SUM(CASE WHEN e.type = 'AST' THEN 1 ELSE 0 END), 0) AS assists,
     COALESCE(SUM(CASE WHEN e.type = 'STL' THEN 1 ELSE 0 END), 0) AS steals,
     COALESCE(SUM(CASE WHEN e.type = 'BLK' THEN 1 ELSE 0 END), 0) AS blocks,
@@ -272,4 +276,27 @@ export const getHomeGame = async (req, res) => {
     console.error("Error fetching home game:", error);
     return res.status(500).json({ message: "Failed to fetch home game" });
   }
+};
+
+export const getGameStats = (req, res) => snapshot(req, res, pool, getDataRevision(), readGameStats);
+export const heartbeat = endpoint(async (db, req) => {
+  const { period, remaining, running, clientRevision } = req.body;
+  if (!Number.isInteger(period) || period < 1 || !Number.isInteger(remaining) || remaining < 0 ||
+      typeof running !== 'boolean' || !Number.isSafeInteger(clientRevision) || clientRevision < 0)
+    throw new HttpError(400, 'Invalid heartbeat');
+  const now = Date.now();
+  const result = await db.query(`UPDATE games SET live_clock=$2::jsonb, last_recorder_contact_at=$3
+    WHERE id=$1 AND NOT is_deleted AND status='LIVE' AND client_revision=$4 RETURNING id`,
+    [req.params.gameId, JSON.stringify({period, remaining, running, at: now}), now, clientRevision]);
+  return { accepted: result.rows.length > 0, serverNow: now };
+});
+export const getLiveGames = async (req, res, next) => {
+  try {
+    const result = await (req.database || pool).query(`SELECT id, opponent_name, is_home_game,
+      team_score, opponent_score, status, current_period, clock_sec_remaining, is_clock_running,
+      live_clock, last_recorder_contact_at, quarter_length_sec, quarters_count
+      FROM games WHERE status='LIVE' AND NOT is_deleted ORDER BY created_at DESC, id DESC`);
+    res.set?.('Cache-Control', 'no-store');
+    res.json(result.rows.map(publicLiveGame));
+  } catch (error) { next(error); }
 };

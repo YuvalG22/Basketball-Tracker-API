@@ -6,7 +6,7 @@ import { migrateSyncSchema } from '../src/syncSchema.js';
 import { getSnapshot } from '../src/syncSnapshot.js';
 import { mutationAcknowledgements } from '../src/syncStore.js';
 import { createPlayer, updatePlayer, deletePlayer, getPlayers, getPlayerStats } from '../src/controllers/playersController.js';
-import { createGame, updateGame, deleteGame, getGames, getGameStats, getHomeGame } from '../src/controllers/gamesController.js';
+import { createGame, updateGame, deleteGame, getGames, getGameStats, getHomeGame, heartbeat, getLiveGames } from '../src/controllers/gamesController.js';
 import { createEvent, createEvents, deleteEvents, acknowledgeEvents, getEvents } from '../src/controllers/eventsController.js';
 import { createRoster, getRoster } from '../src/controllers/rosterController.js';
 import { getSeasonStats } from '../src/controllers/statsController.js';
@@ -23,7 +23,7 @@ before(async () => {
   await migrateSyncSchema(db, {lock:false});
   await migrateSyncSchema(db, {lock:false}); // Migration is repeatable.
   database = { query: (...args) => db.query(...args), connect: async () => ({
-    query: (sql, args) => db.query(sql === 'BEGIN' ? 'SAVEPOINT request' :
+    query: (sql, args) => db.query(sql.startsWith('BEGIN') ? 'SAVEPOINT request' :
       sql === 'COMMIT' ? 'RELEASE SAVEPOINT request' : sql === 'ROLLBACK' ? 'ROLLBACK TO SAVEPOINT request' : sql, args),
     release() {}
   }) };
@@ -229,7 +229,7 @@ test('historical Web REST reads exclude unfinished games while Android sync reta
     assert.ok([...detail.events,...detail.lineupEvents].every(e=>Object.hasOwn(e,'local_id')));
     const activeIds=(await db.query('SELECT id FROM events WHERE game_remote_id=$1 AND NOT is_deleted',[finished])).rows.map(e=>e.id);
     assert.ok([...detail.events,...detail.lineupEvents].every(e=>activeIds.includes(e.id)));
-    assert.equal((await fetch(base+'/games/'+ongoing)).status,404);
+    assert.equal((await fetch(base+'/games/'+ongoing)).status,200);
     const profile=await get('/players/'+p);
     assert.equal(profile.games.length,1);assert.equal(profile.games[0].game_id,finished);
     assert.equal(profile.averages.ppg,6);assert.equal(profile.averages.rpg,2);
@@ -244,4 +244,25 @@ test('historical Web REST reads exclude unfinished games while Android sync reta
   } finally { await new Promise(resolve=>server.close(resolve)); }
   await db.query('UPDATE games SET is_deleted=true WHERE id=ANY($1::uuid[])',[[finished,ongoing]]);
   assert.deepEqual((await call(getHomeGame)).body,{type:'LAST_GAME',game:null});
+});
+
+
+test('PostgreSQL: live heartbeat, public snapshot, correction and final transition', async () => {
+  const payload = game();
+  const created = await call(createGame,payload);
+  const id = created.body.remoteId;
+  const beat = await call(heartbeat,{period:2,remaining:123,running:false,clientRevision:0},{gameId:id});
+  assert.equal(beat.body.accepted,true);
+  const discovery = await call(getLiveGames);
+  assert.equal(discovery.body.find(g=>g.id===id).clock_sec_remaining,123);
+  const detail = await call(getGameStats,{}, {gameId:id});
+  assert.equal(detail.status,200);
+  assert.equal(detail.body.game.current_period,2);
+  assert.equal(detail.body.game.clock_sec_remaining,123);
+  assert.deepEqual(detail.body.events,[]);
+  const finished = await call(updateGame,{...payload,status:'FINISHED',clockSecRemaining:0,clientRevision:1,expectedServerVersion:0,mutationKey:payload.syncKey+':1'},{remoteId:id});
+  assert.equal(finished.status,200);
+  assert.equal((await call(heartbeat,{period:2,remaining:122,running:true,clientRevision:0},{gameId:id})).body.accepted,false);
+  assert.equal((await call(getGameStats,{}, {gameId:id})).body.game.status,'FINISHED');
+  assert.equal((await call(getLiveGames)).body.some(g=>g.id===id),false);
 });

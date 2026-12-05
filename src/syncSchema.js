@@ -5,6 +5,8 @@ export async function migrateSyncSchema(db, {lock = true} = {}) {
     CREATE TABLE IF NOT EXISTS event_tombstones (sync_key text PRIMARY KEY, deleted_at timestamptz NOT NULL DEFAULT now());
     ALTER TABLE event_tombstones ADD COLUMN IF NOT EXISTS game_remote_id uuid;
     ALTER TABLE event_tombstones ADD COLUMN IF NOT EXISTS game_version bigint;
+    ALTER TABLE games ADD COLUMN IF NOT EXISTS live_clock jsonb;
+    ALTER TABLE games ADD COLUMN IF NOT EXISTS last_recorder_contact_at bigint;
     ALTER TABLE games ADD COLUMN IF NOT EXISTS season text NOT NULL DEFAULT '25/26';
     DO $$ DECLARE c record; BEGIN
       FOR c IN SELECT pc.conname, pg_get_constraintdef(pc.oid) AS definition

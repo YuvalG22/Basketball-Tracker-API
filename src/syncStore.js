@@ -4,12 +4,16 @@ export class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
+let dataRevision = 0;
+export const getDataRevision = () => dataRevision;
+
 export async function transaction(work, database = pool) {
   const db = await database.connect();
   try {
     await db.query('BEGIN');
     const result = await work(db);
     await db.query('COMMIT');
+    dataRevision++;
     return result;
   } catch (error) {
     try { await db.query('ROLLBACK'); } catch { /* Preserve the original connection error. */ }
