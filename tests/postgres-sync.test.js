@@ -266,3 +266,25 @@ test('PostgreSQL: live heartbeat, public snapshot, correction and final transiti
   assert.equal((await call(getGameStats,{}, {gameId:id})).body.game.status,'FINISHED');
   assert.equal((await call(getLiveGames)).body.some(g=>g.id===id),false);
 });
+
+
+test('PostgreSQL: heartbeats preserve game time until a score or clock control changes', async () => {
+  const id = (await call(createGame, game())).body.remoteId;
+  const beat = (remaining, extra={}) => call(heartbeat,{period:1,remaining,running:true,clientRevision:0,...extra},{gameId:id});
+  const clock = async () => (await call(getGameStats,{}, {gameId:id})).body.game.clock_sec_remaining;
+  await beat(500);
+  assert.equal(await clock(),500);
+  await beat(495);
+  assert.equal(await clock(),500);
+  await db.query('UPDATE games SET team_score=2 WHERE id=$1',[id]);
+  await beat(490);
+  assert.equal(await clock(),490);
+  await beat(485,{running:false});
+  assert.equal(await clock(),485);
+  await beat(480,{running:false,publishClock:true});
+  assert.equal(await clock(),480);
+  await beat(475,{running:false});
+  assert.equal(await clock(),480);
+  await beat(475,{running:true});
+  assert.equal(await clock(),475);
+});

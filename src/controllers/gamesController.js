@@ -280,14 +280,21 @@ export const getHomeGame = async (req, res) => {
 
 export const getGameStats = (req, res) => snapshot(req, res, pool, getDataRevision(), readGameStats);
 export const heartbeat = endpoint(async (db, req) => {
-  const { period, remaining, running, clientRevision } = req.body;
+  const { period, remaining, running, clientRevision, publishClock = false } = req.body;
   if (!Number.isInteger(period) || period < 1 || !Number.isInteger(remaining) || remaining < 0 ||
-      typeof running !== 'boolean' || !Number.isSafeInteger(clientRevision) || clientRevision < 0)
+      typeof running !== 'boolean' || typeof publishClock !== 'boolean' || !Number.isSafeInteger(clientRevision) || clientRevision < 0)
     throw new HttpError(400, 'Invalid heartbeat');
   const now = Date.now();
-  const result = await db.query(`UPDATE games SET live_clock=$2::jsonb, last_recorder_contact_at=$3
+  const result = await db.query(`UPDATE games SET live_clock=CASE
+    WHEN live_clock IS NULL OR $5
+      OR live_clock->>'teamScore' IS DISTINCT FROM team_score::text
+      OR live_clock->>'opponentScore' IS DISTINCT FROM opponent_score::text
+      OR live_clock->>'period' IS DISTINCT FROM ($2::jsonb)->>'period'
+      OR live_clock->>'running' IS DISTINCT FROM ($2::jsonb)->>'running'
+    THEN $2::jsonb || jsonb_build_object('teamScore',team_score,'opponentScore',opponent_score)
+    ELSE live_clock END, last_recorder_contact_at=$3
     WHERE id=$1 AND NOT is_deleted AND status='LIVE' AND client_revision=$4 RETURNING id`,
-    [req.params.gameId, JSON.stringify({period, remaining, running, at: now}), now, clientRevision]);
+    [req.params.gameId, JSON.stringify({period, remaining, running, at: now}), now, clientRevision, publishClock]);
   return { accepted: result.rows.length > 0, serverNow: now };
 });
 export const getLiveGames = async (req, res, next) => {
