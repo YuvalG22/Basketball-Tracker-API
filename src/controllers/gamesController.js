@@ -241,6 +241,16 @@ const readGameStats = async (req, res) => {
        WHERE game_remote_id = $1 AND NOT is_deleted AND shot_x IS NOT NULL AND shot_y IS NOT NULL
          AND type IN ('TWO_MADE','TWO_MISS','THREE_MADE','THREE_MISS','OPP_TWO_MADE','OPP_TWO_MISS','OPP_THREE_MADE','OPP_THREE_MISS')
        ORDER BY period, clock_sec_remaining DESC, created_at, COALESCE(local_id,0), id`, [gameId]);
+    const liveEventsResult = await (req.database || pool).query(
+      `SELECT e.id, e.local_id, e.type, e.period, e.clock_sec_remaining, e.created_at,
+        e.player_remote_id, e.assisted_by_player_remote_id, e.action_group_id, e.turnover_cause,
+        e.team_score_at_event, e.opponent_score_at_event, e.shot_x, e.shot_y,
+        p.name AS player_name, p.number AS player_number, assist_player.name AS assist_player_name
+       FROM events e
+       LEFT JOIN players p ON p.id = e.player_remote_id
+       LEFT JOIN players assist_player ON assist_player.id = e.assisted_by_player_remote_id
+       WHERE e.game_remote_id = $1 AND e.is_deleted = false
+       ORDER BY e.period ASC, e.clock_sec_remaining DESC, e.created_at ASC, COALESCE(e.local_id,0) ASC, e.id ASC`, [gameId]);
     const totals = await (req.database || pool).query(
       `SELECT type, COUNT(*)::int AS count FROM events WHERE game_remote_id = $1 AND NOT is_deleted GROUP BY type`, [gameId]);
     return res.json({
@@ -250,6 +260,7 @@ const readGameStats = async (req, res) => {
       players: playersResult.rows.map(row => withPir(row)),
       events: eventsResult.rows,
       lineupEvents: lineupEventsResult.rows,
+      liveEvents: liveEventsResult.rows,
     });
   } catch (error) {
     console.error("Error fetching game stats:", error);

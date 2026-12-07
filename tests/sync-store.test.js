@@ -87,7 +87,7 @@ test('drawn fouls require a player and are exposed in game, quarter and season s
   assert.equal(body.error,'Foul drawn requires a player');
 });
 
-test('game details expose source ordering IDs for scoring and lineup events', async () => {
+test('game details expose source ordering IDs for scoring, lineup and complete live court events', async () => {
   const queries=[];
   const database={query:async sql=>{
     queries.push(sql);
@@ -100,8 +100,9 @@ test('game details expose source ordering IDs for scoring and lineup events', as
   assert.equal(status,200);
   assert.deepEqual(body.events,[]);
   assert.deepEqual(body.lineupEvents,[]);
+  assert.deepEqual(body.liveEvents,[]);
   const eventQueries=queries.filter(sql=>sql.includes('ORDER BY e.period'));
-  assert.equal(eventQueries.length,2);
+  assert.equal(eventQueries.length,3);
   for(const sql of eventQueries){
     assert.match(sql,/SELECT\s+e\.id,\s+e\.local_id,/);
     assert.match(sql,/e\.is_deleted = false/);
@@ -109,6 +110,11 @@ test('game details expose source ordering IDs for scoring and lineup events', as
   }
   assert.ok(queries.some(sql=>sql.includes("'PF_DRAWN'") && sql.includes('AS fouls_drawn')));
   assert.ok(eventQueries.some(sql=>sql.includes("'PF_DRAWN'") && sql.includes("'OPP_PF'")));
+  const liveQuery=eventQueries.find(sql=>sql.includes('e.action_group_id'));
+  assert.ok(liveQuery);
+  assert.doesNotMatch(liveQuery,/e\.type IN/,'live court must include every recorded event type');
+  assert.match(liveQuery,/e\.shot_x, e\.shot_y/);
+  assert.match(liveQuery,/e\.turnover_cause/);
 });
 
 test('transaction rolls back a network/database failure and always releases the connection',async()=>{
