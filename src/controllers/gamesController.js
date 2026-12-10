@@ -1,4 +1,5 @@
 import { snapshot, publicLiveGame } from "../liveSnapshot.js";
+import { validateLiveFoulState } from "../liveFoulState.js";
 import { buildTeamStats } from "../teamStats.js";
 import pool from "../db.js";
 import { shotsRejectedSql, withPir } from "../pir.js";
@@ -243,7 +244,7 @@ const readGameStats = async (req, res) => {
          AND type IN ('TWO_MADE','TWO_MISS','THREE_MADE','THREE_MISS','OPP_TWO_MADE','OPP_TWO_MISS','OPP_THREE_MADE','OPP_THREE_MISS')
        ORDER BY period, clock_sec_remaining DESC, created_at, COALESCE(local_id,0), id`, [gameId]);
     const liveEventsResult = await (req.database || pool).query(
-      `SELECT e.id, e.local_id, e.type, e.period, e.clock_sec_remaining, e.created_at,
+      `SELECT e.id, e.local_id, e.sync_key, e.type, e.period, e.clock_sec_remaining, e.created_at,
         e.player_remote_id, e.assisted_by_player_remote_id, e.action_group_id, e.turnover_cause, e.possession_team, e.free_throw_number, e.free_throw_total, e.foul_kind,
         e.team_score_at_event, e.opponent_score_at_event, e.shot_x, e.shot_y,
         p.name AS player_name, p.number AS player_number, assist_player.name AS assist_player_name
@@ -298,22 +299,27 @@ export const heartbeat = endpoint(async (db, req) => {
     throw new HttpError(400, 'Invalid heartbeat');
   if (possession != null && !["team", "opponent"].includes(possession))
     throw new HttpError(400, 'Invalid possession');
+  const foulStateRecorded = req.body.foulStateRecorded === true || Object.hasOwn(req.body, 'foulState');
+  const foulState = validateLiveFoulState(req.body.foulState, period);
   const now = Date.now();
-  const result = await db.query(`UPDATE games SET possession=CASE WHEN $6 THEN $7 ELSE possession END, live_clock=CASE
+  const result = await db.query(`UPDATE games SET possession=CASE WHEN $6 THEN $7 ELSE possession END, live_clock=(CASE
     WHEN live_clock IS NULL OR $5
       OR live_clock->>'teamScore' IS DISTINCT FROM team_score::text
       OR live_clock->>'opponentScore' IS DISTINCT FROM opponent_score::text
       OR live_clock->>'period' IS DISTINCT FROM ($2::jsonb)->>'period'
       OR live_clock->>'running' IS DISTINCT FROM ($2::jsonb)->>'running'
       OR live_clock->>'shots' IS DISTINCT FROM shot_state.signature
-    THEN $2::jsonb || jsonb_build_object('teamScore',team_score,'opponentScore',opponent_score,'shots',shot_state.signature)
-    ELSE live_clock END, last_recorder_contact_at=$3
+    THEN COALESCE(live_clock,'{}'::jsonb) || $2::jsonb || jsonb_build_object('teamScore',team_score,'opponentScore',opponent_score,'shots',shot_state.signature)
+    ELSE live_clock END) || CASE WHEN $8 THEN jsonb_build_object('foulState',$9::jsonb) ELSE '{}'::jsonb END,
+    last_recorder_contact_at=$3
     FROM (SELECT md5(COALESCE(string_agg(id::text, ',' ORDER BY id), '')) AS signature
       FROM events WHERE game_remote_id=$1 AND NOT is_deleted
         AND type IN ('TWO_MADE','TWO_MISS','THREE_MADE','THREE_MISS','FT_MADE','FT_MISS',
           'OPP_TWO_MADE','OPP_TWO_MISS','OPP_THREE_MADE','OPP_THREE_MISS','OPP_FT_MADE','OPP_FT_MISS')) shot_state
     WHERE id=$1 AND NOT is_deleted AND status='LIVE' AND client_revision=$4 RETURNING id`,
-    [req.params.gameId, JSON.stringify({period, remaining, running, at: now}), now, clientRevision, publishClock, (req.body.possessionRecorded === true || Object.hasOwn(req.body, "possession")), possession ?? null]);
+    [req.params.gameId, JSON.stringify({period, remaining, running, at: now}), now, clientRevision, publishClock,
+      (req.body.possessionRecorded === true || Object.hasOwn(req.body, "possession")), possession ?? null,
+      foulStateRecorded, JSON.stringify(foulState)]);
   return { accepted: result.rows.length > 0, serverNow: now };
 });
 export const getLiveGames = async (req, res, next) => {

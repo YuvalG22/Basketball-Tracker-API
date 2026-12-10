@@ -2,7 +2,9 @@
 export function publicLiveGame(game) {
   const clock = game.status === 'LIVE' ? game.live_clock : null;
   const { live_clock, ...rest } = game;
-  return { ...rest, ...(clock ? {
+  return { ...rest, ...(clock && Object.hasOwn(clock, 'foulState') ? {
+    live_foul: clock.foulState?.period === clock.period ? clock.foulState : null,
+  } : {}), ...(clock ? {
     current_period: clock.period, clock_sec_remaining: clock.remaining,
     is_clock_running: clock.running, clock_anchor_at: clock.at,
   } : {}), server_now: Date.now() };

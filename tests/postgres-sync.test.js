@@ -303,3 +303,31 @@ test('PostgreSQL: heartbeats preserve game time until a shot or clock control ch
   await beat(remaining);
   assert.equal(await clock(),remaining+5,'non-shot events do not advance the clock');
 });
+
+test('PostgreSQL: live foul progress changes independently of clock anchors and clears for zero FTs', async () => {
+  const payload=game();
+  const id=(await call(createGame,payload)).body.remoteId;
+  const beat=extra=>call(heartbeat,{period:1,remaining:500,running:false,clientRevision:0,...extra},{gameId:id});
+  const current=async()=> (await call(getGameStats,{}, {gameId:id})).body.game;
+  const waiting={phase:'waiting',team:'team',period:1,foulKey:'foul'};
+  await beat({foulState:waiting});
+  const first=await current();
+  assert.equal(first.live_foul.phase,'waiting');
+  await beat({remaining:490,foulState:{...waiting,phase:'attempt',attempt:1,total:2,shooterName:'Shooter'}});
+  const active=await current();
+  assert.equal(active.live_foul.attempt,1);
+  assert.equal(active.clock_anchor_at,first.clock_anchor_at,'a draft choice does not restart the confirmed clock');
+  assert.equal(active.clock_sec_remaining,500);
+  await beat({foulState:{...waiting,phase:'attempt',attempt:2,total:2}});
+  assert.equal((await current()).live_foul.attempt,2);
+  await beat({remaining:480,publishClock:true});
+  assert.equal((await current()).live_foul.attempt,2,'legacy clock updates preserve recording progress');
+  await beat({foulStateRecorded:true});
+  assert.equal((await current()).live_foul,null);
+  const discovery=(await call(getLiveGames)).body.find(g=>g.id===id);
+  assert.equal(discovery.live_foul,null);
+  const updated=await call(updateGame,{...payload,clientRevision:1,expectedServerVersion:0,mutationKey:payload.syncKey+':progress'},{remoteId:id});
+  assert.equal(updated.status,200);
+  assert.equal((await beat({foulState:waiting})).body.accepted,false,'an older tablet revision cannot restore a cleared sequence');
+  assert.equal((await current()).live_foul,null);
+});
