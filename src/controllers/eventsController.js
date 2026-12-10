@@ -39,6 +39,7 @@ const types = new Set([
   "OPP_PF",
   "OPP_REB_O",
   "OPP_REB_D",
+  "JUMP_BALL", "POSSESSION_AWARD",
   "PERIOD_START",
   "PERIOD_END",
 ]);
@@ -63,8 +64,19 @@ async function saveEvent(db, req) {
   )
     throw new HttpError(400, "Invalid event");
   if (e.turnoverCause != null && (!["TOV", "OPP_TOV"].includes(e.type) ||
-      !["STEAL", "OUT_OF_BOUNDS", "OTHER"].includes(e.turnoverCause)))
+      !["STEAL", "OUT_OF_BOUNDS", "OTHER", "OFFENSIVE_FOUL"].includes(e.turnoverCause)))
     throw new HttpError(400, "Invalid turnover cause");
+  if (e.possessionTeam != null && !["team", "opponent"].includes(e.possessionTeam))
+    throw new HttpError(400, "Invalid possession team");
+  if (["JUMP_BALL", "POSSESSION_AWARD"].includes(e.type) && e.possessionTeam == null)
+    throw new HttpError(400, "Possession team required");
+  const hasAttempts = e.freeThrowNumber != null || e.freeThrowTotal != null;
+  if (hasAttempts && (!["FT_MADE", "FT_MISS", "OPP_FT_MADE", "OPP_FT_MISS"].includes(e.type) ||
+      !Number.isInteger(e.freeThrowNumber) || !Number.isInteger(e.freeThrowTotal) ||
+      e.freeThrowNumber < 1 || e.freeThrowTotal > 3 || e.freeThrowNumber > e.freeThrowTotal))
+    throw new HttpError(400, "Invalid free throw sequence");
+  if (e.foulKind != null && (e.foulKind !== "OFFENSIVE" || !["TOV", "OPP_TOV"].includes(e.type)))
+    throw new HttpError(400, "Invalid foul classification");
   const replay = e.syncKey
     ? (await db.query("SELECT 1 FROM events WHERE sync_key=$1", [e.syncKey]))
         .rows.length
@@ -99,6 +111,10 @@ async function saveEvent(db, req) {
       shot_distance: e.shotDistance ?? null,
       action_group_id: e.actionGroupId ?? null,
       turnover_cause: e.turnoverCause ?? null,
+      possession_team: e.possessionTeam ?? null,
+      free_throw_number: e.freeThrowNumber ?? null,
+      free_throw_total: e.freeThrowTotal ?? null,
+      foul_kind: e.foulKind ?? null,
     },
     e.syncKey ?? req.get("Idempotency-Key"),
     e.clientRevision ?? 0,

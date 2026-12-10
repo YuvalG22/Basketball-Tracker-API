@@ -4,6 +4,35 @@ import { transaction, endpoint, validateRevision } from '../src/syncStore.js';
 import { getGameStats } from '../src/controllers/gamesController.js';
 import { createEvents } from '../src/controllers/eventsController.js';
 
+test('recorder possession and free throw metadata survive event storage', async () => {
+  const inserted=[];
+  const connection={async query(sql,args=[]) {
+    if(sql.startsWith('SELECT * FROM games'))return {rows:[{id:'game',server_version:1}]};
+    if(sql.startsWith('INSERT INTO events')) {
+      const columns=sql.match(/\(([^)]+)\) VALUES/)[1].split(',');
+      const row={...Object.fromEntries(columns.map((column,i)=>[column,args[i]])),id:`event-${inserted.length}`,server_version:0,is_deleted:false};
+      inserted.push(row);return {rows:[row]};
+    }
+    if(sql.startsWith('UPDATE games'))return {rows:[{server_version:2}]};
+    if(sql.startsWith('SELECT id,game_version'))return {rows:inserted.map(row=>({id:row.id,game_version:2}))};
+    return {rows:[]};
+  },release(){}};
+  const input=[{type:'JUMP_BALL',possessionTeam:'team'},
+    {type:'POSSESSION_AWARD',possessionTeam:'opponent'},
+    {type:'OPP_FT_MISS',freeThrowNumber:2,freeThrowTotal:2},
+    {type:'OPP_TOV',turnoverCause:'OFFENSIVE_FOUL',foulKind:'OFFENSIVE'}];
+  let status=200,body;
+  await createEvents({database:{connect:async()=>connection},body:input.map((event,i)=>({
+    ...event,gameId:1,gameRemoteId:'game',period:1,clockSecRemaining:500,createdAt:i+1,syncKey:`possession-${i}`,
+  }))},{status(value){status=value;return this;},json(value){body=value;}});
+  assert.equal(status,200);assert.equal(body.length,4);
+  assert.equal(inserted[0].possession_team,'team');
+  assert.equal(inserted[1].possession_team,'opponent');
+  assert.equal(inserted[2].free_throw_number,2);assert.equal(inserted[2].free_throw_total,2);
+  assert.equal(inserted[3].foul_kind,'OFFENSIVE');
+  assert.equal(inserted[3].turnover_cause,'OFFENSIVE_FOUL');
+});
+
 test('opponent rebounds and drawn fouls sync with the correct player references without changing the score', async () => {
   const inserted = [];
   const queries = [];

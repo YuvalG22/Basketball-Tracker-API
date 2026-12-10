@@ -26,6 +26,26 @@ test('public discovery includes zero-event games and hides internal clock payloa
   assert.equal(res.body[0].live_clock,undefined);
   assert.equal(publicLiveGame({...game,status:'FINISHED',clock_sec_remaining:0}).clock_sec_remaining,0);
 });
+
+test('heartbeat publishes recorder possession, preserves omitted legacy fields and rejects invalid teams', async () => {
+  const updates = [];
+  const db = { async query(sql, args) { if (sql.startsWith('UPDATE')) { updates.push({sql,args}); return {rows:[{id:'game'}]}; } return {rows:[]}; }, release() {} };
+  const request = possession => ({database:{connect:async()=>db},params:{gameId:'game'},body:{period:1,remaining:500,running:false,clientRevision:7,...possession}});
+  for (const team of ['team','opponent',null]) {
+    const res=response(); await heartbeat(request({possession:team}),res);
+    assert.equal(res.body.accepted,true);
+    assert.deepEqual(updates.at(-1).args.slice(5),[true,team]);
+    assert.match(updates.at(-1).sql,/client_revision=\$4/);
+    assert.equal(publicLiveGame({status:'LIVE',possession:team}).possession,team);
+  }
+  await heartbeat(request({}),response());
+  assert.deepEqual(updates.at(-1).args.slice(5),[false,null]);
+  await heartbeat(request({possessionRecorded:true}),response());
+  assert.deepEqual(updates.at(-1).args.slice(5),[true,null], 'Gson omits null possession but the snapshot marker clears it');
+  const count=updates.length,res=response();
+  await heartbeat(request({possession:'home'}),res);
+  assert.equal(res.code,400); assert.equal(updates.length,count);
+});
 test('15 viewers receive coherent summaries; cache avoids repeated aggregation', async () => {
   const queries = [];
   const game = {id:'game',status:'LIVE', team_score:2,opponent_score:0, live_clock:null};

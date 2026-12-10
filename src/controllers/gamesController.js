@@ -6,7 +6,8 @@ import {endpoint,createRecord,updateRecord,preserveRecordedScore,HttpError,valid
 function values(g){
  validateRevision(g);
  if(typeof g.opponentName!=="string"||!g.opponentName.trim()||!["SCHEDULED","LIVE","FINISHED"].includes(g.status??"FINISHED")||!Number.isInteger(g.currentPeriod??1)||(g.currentPeriod??1)<1||!Number.isInteger(g.clockSecRemaining??600)||(g.clockSecRemaining??600)<0)throw new HttpError(400,"Invalid game");
- return {opponent_name:g.opponentName,is_home_game:g.isHomeGame??false,round_number:g.roundNumber,
+ if(g.possession!=null && !["team","opponent"].includes(g.possession))throw new HttpError(400,"Invalid possession");
+ return {...((g.possessionRecorded === true || Object.hasOwn(g,"possession"))?{possession:g.possession ?? null}:{}),opponent_name:g.opponentName,is_home_game:g.isHomeGame??false,round_number:g.roundNumber,
  is_playoff:g.isPlayoff??false,playoff_stage:g.playoffStage??null,playoff_game_number:g.playoffGameNumber??null,
  game_date_epoch:g.gameDateEpoch,created_at:g.createdAt,quarter_length_sec:g.quarterLengthSec??600,quarters_count:g.quartersCount??4,
  team_score:g.teamScore??0,opponent_score:g.opponentScore??0,status:g.status??"FINISHED",current_period:g.currentPeriod??1,
@@ -27,7 +28,7 @@ export const getGames = async (req, res) => {
     const result = await (req.database || pool).query(`
       SELECT
         id,
-        local_id, sync_key, server_version, client_revision, is_deleted, season,
+        local_id, sync_key, server_version, client_revision, is_deleted, season, possession,
         opponent_name,
         is_home_game,
         round_number,
@@ -88,7 +89,7 @@ const readGameStats = async (req, res) => {
     g.opponent_score,
     g.quarter_length_sec,
     g.quarters_count,
-    g.status, g.current_period, g.clock_sec_remaining, g.is_clock_running,
+    g.possession, g.status, g.current_period, g.clock_sec_remaining, g.is_clock_running,
     g.live_clock, g.last_recorder_contact_at, g.server_version,
     EXISTS (SELECT 1 FROM events availability WHERE availability.game_remote_id = g.id AND NOT availability.is_deleted) AS has_events
   FROM games g
@@ -243,7 +244,7 @@ const readGameStats = async (req, res) => {
        ORDER BY period, clock_sec_remaining DESC, created_at, COALESCE(local_id,0), id`, [gameId]);
     const liveEventsResult = await (req.database || pool).query(
       `SELECT e.id, e.local_id, e.type, e.period, e.clock_sec_remaining, e.created_at,
-        e.player_remote_id, e.assisted_by_player_remote_id, e.action_group_id, e.turnover_cause,
+        e.player_remote_id, e.assisted_by_player_remote_id, e.action_group_id, e.turnover_cause, e.possession_team, e.free_throw_number, e.free_throw_total, e.foul_kind,
         e.team_score_at_event, e.opponent_score_at_event, e.shot_x, e.shot_y,
         p.name AS player_name, p.number AS player_number, assist_player.name AS assist_player_name
        FROM events e
@@ -291,12 +292,14 @@ export const getHomeGame = async (req, res) => {
 
 export const getGameStats = (req, res) => snapshot(req, res, pool, getDataRevision(), readGameStats);
 export const heartbeat = endpoint(async (db, req) => {
-  const { period, remaining, running, clientRevision, publishClock = false } = req.body;
+  const { period, remaining, running, clientRevision, publishClock = false, possession } = req.body;
   if (!Number.isInteger(period) || period < 1 || !Number.isInteger(remaining) || remaining < 0 ||
       typeof running !== 'boolean' || typeof publishClock !== 'boolean' || !Number.isSafeInteger(clientRevision) || clientRevision < 0)
     throw new HttpError(400, 'Invalid heartbeat');
+  if (possession != null && !["team", "opponent"].includes(possession))
+    throw new HttpError(400, 'Invalid possession');
   const now = Date.now();
-  const result = await db.query(`UPDATE games SET live_clock=CASE
+  const result = await db.query(`UPDATE games SET possession=CASE WHEN $6 THEN $7 ELSE possession END, live_clock=CASE
     WHEN live_clock IS NULL OR $5
       OR live_clock->>'teamScore' IS DISTINCT FROM team_score::text
       OR live_clock->>'opponentScore' IS DISTINCT FROM opponent_score::text
@@ -310,13 +313,13 @@ export const heartbeat = endpoint(async (db, req) => {
         AND type IN ('TWO_MADE','TWO_MISS','THREE_MADE','THREE_MISS','FT_MADE','FT_MISS',
           'OPP_TWO_MADE','OPP_TWO_MISS','OPP_THREE_MADE','OPP_THREE_MISS','OPP_FT_MADE','OPP_FT_MISS')) shot_state
     WHERE id=$1 AND NOT is_deleted AND status='LIVE' AND client_revision=$4 RETURNING id`,
-    [req.params.gameId, JSON.stringify({period, remaining, running, at: now}), now, clientRevision, publishClock]);
+    [req.params.gameId, JSON.stringify({period, remaining, running, at: now}), now, clientRevision, publishClock, (req.body.possessionRecorded === true || Object.hasOwn(req.body, "possession")), possession ?? null]);
   return { accepted: result.rows.length > 0, serverNow: now };
 });
 export const getLiveGames = async (req, res, next) => {
   try {
     const result = await (req.database || pool).query(`SELECT id, opponent_name, is_home_game,
-      team_score, opponent_score, status, current_period, clock_sec_remaining, is_clock_running,
+      team_score, opponent_score, possession, status, current_period, clock_sec_remaining, is_clock_running,
       live_clock, last_recorder_contact_at, quarter_length_sec, quarters_count
       FROM games WHERE status='LIVE' AND NOT is_deleted ORDER BY created_at DESC, id DESC`);
     res.set?.('Cache-Control', 'no-store');
