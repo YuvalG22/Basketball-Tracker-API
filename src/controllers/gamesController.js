@@ -6,7 +6,7 @@ import { shotsRejectedSql, withPir } from "../pir.js";
 import {endpoint,createRecord,updateRecord,preserveRecordedScore,HttpError,validateRevision,getDataRevision} from "../syncStore.js";
 function values(g){
  validateRevision(g);
- if(typeof g.opponentName!=="string"||!g.opponentName.trim()||!["SCHEDULED","LIVE","FINISHED"].includes(g.status??"FINISHED")||!Number.isInteger(g.currentPeriod??1)||(g.currentPeriod??1)<1||!Number.isInteger(g.clockSecRemaining??600)||(g.clockSecRemaining??600)<0)throw new HttpError(400,"Invalid game");
+ if(typeof g.opponentName!=="string"||!g.opponentName.trim()||!["SCHEDULED","POSTPONED","LIVE","FINISHED"].includes(g.status??"FINISHED")||!Number.isInteger(g.currentPeriod??1)||(g.currentPeriod??1)<1||!Number.isInteger(g.clockSecRemaining??600)||(g.clockSecRemaining??600)<0)throw new HttpError(400,"Invalid game");
  if(g.possession!=null && !["team","opponent"].includes(g.possession))throw new HttpError(400,"Invalid possession");
  return {...((g.possessionRecorded === true || Object.hasOwn(g,"possession"))?{possession:g.possession ?? null}:{}),opponent_name:g.opponentName,is_home_game:g.isHomeGame??false,round_number:g.roundNumber,
  is_playoff:g.isPlayoff??false,playoff_stage:g.playoffStage??null,playoff_game_number:g.playoffGameNumber??null,
@@ -16,8 +16,18 @@ function values(g){
  ...(g.season!=null?{season:g.season}:{})};
 }
 export const createGame=endpoint((db,req)=>createRecord(db,"games",{local_id:req.body.localId??null,...values(req.body)},req.body.syncKey??req.get("Idempotency-Key"),req.body.clientRevision??0));
+export async function validateFixtureTransition(db, old, body) {
+ if (old.status !== "POSTPONED" && body.status !== "POSTPONED") return;
+ const allowed = old.status === "SCHEDULED" && body.status === "POSTPONED" ||
+   old.status === "POSTPONED" && body.status === "SCHEDULED";
+ if (!allowed) throw new HttpError(409,"Game cannot be postponed or rescheduled in its current state");
+ if (body.status === "SCHEDULED" && (!Number.isSafeInteger(body.gameDateEpoch) || body.gameDateEpoch <= 0))
+   throw new HttpError(400,"A new kickoff is required");
+ const events = await db.query("SELECT 1 FROM events WHERE game_remote_id=$1 LIMIT 1", [old.id]);
+ if (events.rows.length) throw new HttpError(409,"Game has recorded events");
+}
 export const updateGame=endpoint(async(db,req)=>{
- const result=await updateRecord(db,"games",req.params.remoteId,values(req.body),req.body);
+ const result=await updateRecord(db,"games",req.params.remoteId,values(req.body),req.body, old => validateFixtureTransition(db, old, req.body));
  await preserveRecordedScore(db,req.params.remoteId);return result;
 });
 export const updateGameScore=endpoint(async(db,req)=>{

@@ -37,7 +37,8 @@ test('explicit rescheduling updates only unstarted fixtures and is idempotent', 
   const records = [...rows.values()];
   records[0].status='LIVE'; records[0].team_score=7;
   records[1].status='FINISHED'; records[2].is_deleted=true; records[3].hasEvents=true;
-  const protectedBefore = JSON.stringify(records.slice(0,4));
+  records[4].status='POSTPONED';
+  const protectedBefore = JSON.stringify(records.slice(0,5));
   const db = { async query(sql, args) {
     if (sql.startsWith('SELECT pg_advisory')) return {rows:[]};
     if (sql.startsWith('SELECT * FROM games WHERE sync_key')) return {rows:[rows.get(args[0])]};
@@ -49,9 +50,9 @@ test('explicit rescheduling updates only unstarted fixtures and is idempotent', 
     }
     assert.fail(sql);
   }};
-  assert.deepEqual(await importSchedule(db, fixtures, {updateScheduled:true}), {inserted:0,updated:5,preserved:4});
-  assert.equal(JSON.stringify(records.slice(0,4)), protectedBefore);
-  assert.ok(records.slice(4).every(row=>row.server_version===4));
+  assert.deepEqual(await importSchedule(db, fixtures, {updateScheduled:true}), {inserted:0,updated:4,preserved:5});
+  assert.equal(JSON.stringify(records.slice(0,5)), protectedBefore);
+  assert.ok(records.slice(5).every(row=>row.server_version===4));
   assert.deepEqual(await importSchedule(db, fixtures, {updateScheduled:true}), {inserted:0,updated:0,preserved:9});
 });
 test('import retries preserve existing live, finished and deleted fixtures', async () => {
@@ -75,4 +76,20 @@ test('import retries preserve existing live, finished and deleted fixtures', asy
   assert.deepEqual(await importSchedule(db, fixtures), {inserted:0,preserved:9});
   assert.equal(JSON.stringify([...rows.values()]), before);
   assert.equal(rows.size, 9);
+});
+import { validateFixtureTransition } from "../src/controllers/gamesController.js";
+
+test("postponement transitions reject recorded games and require a valid rescheduled kickoff", async () => {
+  const empty = {query: async () => ({rows:[]})};
+  const recorded = {query: async () => ({rows:[{}]})};
+  const old = {id:"fixture",status:"SCHEDULED"};
+  await validateFixtureTransition(empty, old, {status:"POSTPONED"});
+  await validateFixtureTransition(empty, {...old,status:"POSTPONED"}, {status:"SCHEDULED",gameDateEpoch:1800000000000});
+  for (const status of ["LIVE","FINISHED"]) {
+    await assert.rejects(validateFixtureTransition(empty, {...old,status}, {status:"POSTPONED"}));
+    await assert.rejects(validateFixtureTransition(empty, {...old,status:"POSTPONED"}, {status}));
+  }
+  await assert.rejects(validateFixtureTransition(recorded, old, {status:"POSTPONED"}));
+  await assert.rejects(validateFixtureTransition(recorded, {...old,status:"POSTPONED"}, {status:"SCHEDULED",gameDateEpoch:1800000000000}));
+  await assert.rejects(validateFixtureTransition(empty, {...old,status:"POSTPONED"}, {status:"SCHEDULED"}));
 });

@@ -54,7 +54,7 @@ export async function createRecord(db, table, values, key, revision = 0) {
   return Object.defineProperty(creationResponse(inserted.rows[0]), 'created', {value:true});
 }
 
-export async function updateRecord(db, table, id, values, body) {
+export async function updateRecord(db, table, id, values, body, validate = null) {
   const result = await db.query(`SELECT * FROM ${table} WHERE id=$1 FOR UPDATE`, [id]);
   const old = result.rows[0];
   if (!old) throw new HttpError(404, 'Record not found');
@@ -62,6 +62,7 @@ export async function updateRecord(db, table, id, values, body) {
   if (body.mutationKey && old.last_mutation_key === body.mutationKey) return mutationResponse(old);
   if (body.expectedServerVersion != null && Number(body.expectedServerVersion) !== Number(old.server_version))
     throw new HttpError(409, 'Record changed on another device. Local changes were kept.');
+  if (validate) await validate(old);
   const data = { ...values, client_revision: body.clientRevision ?? 0, last_mutation_key: body.mutationKey || null };
   const updated = await db.query(`UPDATE ${table} SET ${Object.keys(data).map((c, i) => `${c}=$${i + 2}`).join(',')},
     last_mutation_version=server_version+1, server_version=server_version+1 WHERE id=$1 RETURNING *`, [id, ...Object.values(data)]);
