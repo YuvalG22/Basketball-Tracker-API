@@ -176,7 +176,7 @@ export const createEvents = endpoint(async (db, req) => {
     results.push(await saveEvent(db, { body, get: () => null }));
   return acknowledgeGame(db, req.body[0].gameRemoteId, results);
 });
-export const deleteEvents = endpoint(async (db, req) => {
+async function deleteEventBatch(db, req) {
   if (!Array.isArray(req.body) || req.body.length > 100)
     throw new HttpError(400, "Invalid deletion batch");
   const keys = req.body
@@ -255,7 +255,45 @@ export const deleteEvents = endpoint(async (db, req) => {
   for (const row of receipts.rows)
     gameVersions[row.game_remote_id] = Number(row.version);
   return { success: true, gameVersions };
+}
+export const deleteEvents = endpoint(deleteEventBatch);
+// Publish a finished-game correction as one visible revision. A retry uses the
+// same event identities and tombstones, including after a lost HTTP response.
+export const correctGameEvents = endpoint(async (db, req) => {
+  const { gameRemoteId, expectedGameVersion, events, deletions } = req.body ?? {};
+  if (!gameRemoteId || !Number.isSafeInteger(expectedGameVersion) ||
+      !Array.isArray(events) || !Array.isArray(deletions) ||
+      events.length + deletions.length < 1 || events.length + deletions.length > 10000 ||
+      [...events, ...deletions].some(e => e.gameRemoteId !== gameRemoteId || !e.syncKey) ||
+      new Set([...events, ...deletions].map(e => e.syncKey)).size !== events.length + deletions.length)
+    throw new HttpError(400, "Invalid game correction");
+  await requireGame(db, gameRemoteId);
+  const game = (await db.query("SELECT status FROM games WHERE id=$1", [gameRemoteId])).rows[0];
+  // The Android finish update is deliberately deferred until pending events sync.
+  // A locally finished game can therefore still be LIVE on the server here.
+  if (!["FINISHED", "LIVE"].includes(game.status)) throw new HttpError(409, "Game has not started");
+  const existing = (await db.query(
+    "SELECT sync_key,id,game_remote_id,is_deleted FROM events WHERE sync_key=ANY($1::text[]) OR id=ANY($2::uuid[])",
+    [[...events, ...deletions].map(e => e.syncKey), deletions.map(e => e.remoteId).filter(Boolean)]
+  )).rows;
+  if (existing.some(e => e.game_remote_id !== gameRemoteId))
+    throw new HttpError(400, "Correction contains another game's events");
+  const changed = events.some(e => !existing.some(old => old.sync_key === e.syncKey)) ||
+    deletions.some(e => existing.some(old => !old.is_deleted && (old.sync_key === e.syncKey || old.id === e.remoteId)));
+  // A fully committed replay must succeed even though its expected version is old.
+  if (changed) await requireGame(db, gameRemoteId, expectedGameVersion);
+  // Reuse deletion validation in chunks, inside this single outer transaction.
+  for (let i = 0; i < deletions.length; i += 100)
+    await deleteEventBatch(db, { body: deletions.slice(i, i + 100).map(e => ({ ...e, expectedGameVersion: null })) });
+  const results = [];
+  for (const body of events)
+    results.push(await saveEvent(db, { body: { ...body, expectedGameVersion: null }, get: () => null }));
+  const acknowledgements = await acknowledgeGame(db, gameRemoteId, results);
+  await refreshScore(db, gameRemoteId);
+  const row = await db.query("SELECT server_version FROM games WHERE id=$1", [gameRemoteId]);
+  return { events: acknowledgements, gameServerVersion: Number(row.rows[0].server_version) };
 });
+
 export const getEvents = async (req, res, next) => {
   try {
     res.json(

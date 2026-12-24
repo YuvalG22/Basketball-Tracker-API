@@ -7,7 +7,7 @@ import { getSnapshot } from '../src/syncSnapshot.js';
 import { mutationAcknowledgements } from '../src/syncStore.js';
 import { createPlayer, updatePlayer, deletePlayer, getPlayers, getPlayerStats } from '../src/controllers/playersController.js';
 import { createGame, updateGame, deleteGame, getGames, getGameStats, getHomeGame, heartbeat, getLiveGames } from '../src/controllers/gamesController.js';
-import { createEvent, createEvents, deleteEvents, acknowledgeEvents, getEvents } from '../src/controllers/eventsController.js';
+import { createEvent, createEvents, correctGameEvents, deleteEvents, acknowledgeEvents, getEvents } from '../src/controllers/eventsController.js';
 import { createRoster, getRoster } from '../src/controllers/rosterController.js';
 import { getSeasonStats } from '../src/controllers/statsController.js';
 
@@ -330,4 +330,37 @@ test('PostgreSQL: live foul progress changes independently of clock anchors and 
   assert.equal(updated.status,200);
   assert.equal((await beat({foulState:waiting})).body.accepted,false,'an older tablet revision cannot restore a cleared sequence');
   assert.equal((await current()).live_foul,null);
+});
+
+
+test('PostgreSQL: finished corrections replace a full timeline atomically and survive retries', async () => {
+  const pr = (await call(createPlayer, player())).body;
+  const gr = (await call(createGame, { ...game(), status: 'FINISHED' })).body;
+  const old = event(gr.remoteId, pr.remoteId);
+  const saved = (await call(createEvent, old)).body;
+  const replacements = Array.from({ length: 120 }, (_, i) => ({
+    ...event(gr.remoteId, pr.remoteId), localId: i + 1, createdAt: i + 1, type: 'THREE_MADE'
+  }));
+  const body = { gameRemoteId: gr.remoteId, expectedGameVersion: saved.gameServerVersion,
+    events: replacements, deletions: [{ syncKey: old.syncKey, remoteId: saved.remoteId, gameRemoteId: gr.remoteId }] };
+  const first = await call(correctGameEvents, body);
+  assert.equal(first.status, 200);
+  assert.equal(first.body.events.length, 120);
+  const totals = async () => (await db.query(
+    'SELECT team_score, (SELECT COUNT(*)::int FROM events WHERE game_remote_id=$1 AND NOT is_deleted) AS count FROM games WHERE id=$1',
+    [gr.remoteId])).rows[0];
+  assert.deepEqual(await totals(), { team_score: 360, count: 120 });
+  const replay = await call(correctGameEvents, body);
+  assert.equal(replay.status, 200);
+  assert.deepEqual(replay.body, first.body);
+  assert.deepEqual(await totals(), { team_score: 360, count: 120 });
+  assert.equal((await call(correctGameEvents, { ...body, events: [event(gr.remoteId, pr.remoteId)] })).status, 409);
+  const deletions = replacements.map((e, i) => ({ syncKey: e.syncKey, remoteId: first.body.events[i].remoteId, gameRemoteId: gr.remoteId }));
+  const broken = await call(correctGameEvents, { ...body, expectedGameVersion: first.body.gameServerVersion,
+    deletions, events: [event(gr.remoteId, pr.remoteId), { ...event(gr.remoteId, pr.remoteId), type: 'INVALID' }] });
+  assert.equal(broken.status, 400);
+  assert.deepEqual(await totals(), { team_score: 360, count: 120 });
+  const removed = await call(correctGameEvents, { ...body, expectedGameVersion: first.body.gameServerVersion, events: [], deletions });
+  assert.equal(removed.status, 200);
+  assert.deepEqual(await totals(), { team_score: 0, count: 0 });
 });

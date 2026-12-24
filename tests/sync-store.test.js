@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { transaction, endpoint, validateRevision } from '../src/syncStore.js';
 import { getGameStats } from '../src/controllers/gamesController.js';
-import { createEvents } from '../src/controllers/eventsController.js';
+import { createEvents, correctGameEvents } from '../src/controllers/eventsController.js';
 
 test('recorder possession and free throw metadata survive event storage', async () => {
   const inserted=[];
@@ -207,5 +207,44 @@ test("invalid turnover causes are rejected without inserting an event", async ()
       type, turnoverCause, gameId: 1, gameRemoteId: "game", period: 1, clockSecRemaining: 300, createdAt: 1
     }] }, { status(value) { status = value; return this; }, json() {} });
     assert.equal(status, 400);
+  }
+});
+
+
+test('finished corrections use one transaction for more than 100 replacements and their deletions', async () => {
+  for (const [gameStatus, broken] of [['FINISHED', false], ['LIVE', false], ['FINISHED', true]]) {
+    const queries = [], inserted = [];
+    let status = 200, response;
+    const old = {sync_key: 'old', id: 'old-id', game_remote_id: 'game', is_deleted: false};
+    const connection = { async query(sql, args = []) {
+      queries.push(sql);
+      if (sql.startsWith('SELECT * FROM games')) return {rows: [{id:'game', server_version: 1}]};
+      if (sql.startsWith('SELECT status FROM games')) return {rows:[{status:gameStatus}]};
+      if (sql.startsWith('SELECT sync_key')) return {rows:[old]};
+      if (sql.startsWith('SELECT game_remote_id FROM events')) return {rows:[old]};
+      if (sql.startsWith('INSERT INTO events')) {
+        const columns = sql.match(/\(([^)]+)\) VALUES/)[1].split(',');
+        const row = {...Object.fromEntries(columns.map((column, i) => [column,args[i]])),
+          id: 'event-' + inserted.length, server_version: 0, is_deleted: false};
+        inserted.push(row); return {rows:[row]};
+      }
+      if (sql.startsWith('UPDATE games') || sql.startsWith('SELECT server_version')) return {rows:[{server_version: 3}]};
+      if (sql.startsWith('SELECT id,game_version')) return {rows:inserted.map(row=>({id:row.id,game_version:3}))};
+      return {rows:[]};
+    }, release() {} };
+    const events = Array.from({length:120}, (_,i)=>({gameId:1,gameRemoteId:'game',type:broken && i===119?'INVALID':'OPP_FT_MADE',
+      period:1,clockSecRemaining:300,createdAt:i+1,syncKey:'new-'+i}));
+    await correctGameEvents({database:{connect:async()=>connection},body:{gameRemoteId:'game',expectedGameVersion:1,
+      events, deletions:[{syncKey:'old',remoteId:'old-id',gameRemoteId:'game'}]}},
+      {status(value){status=value;return this;},json(value){response=value;}});
+    assert.equal(queries.filter(sql=>sql==='BEGIN').length,1);
+    if (broken) {
+      assert.equal(status,400);assert.equal(queries.at(-1),'ROLLBACK');assert.ok(!queries.includes('COMMIT'));
+    } else {
+      assert.equal(status,200);assert.equal(response.events.length,120);assert.equal(queries.at(-1),'COMMIT');
+      const retire=queries.findIndex(sql=>sql.startsWith('UPDATE events SET is_deleted=true'));
+      const insert=queries.findIndex(sql=>sql.startsWith('INSERT INTO events'));
+      assert.ok(retire>0 && retire<insert);
+    }
   }
 });

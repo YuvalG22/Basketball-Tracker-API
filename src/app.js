@@ -12,6 +12,7 @@ import statsRoutes from './routes/stats.js';
 export function createApp(database = pool) {
   const app = express();
   app.use(cors());
+  app.use('/events/correction', express.json({ limit: '10mb' }));
   app.use(express.json());
   app.use((req, res, next) => { req.database = database; next(); });
   app.get('/', (req, res) => res.send('Basketball backend is running'));
